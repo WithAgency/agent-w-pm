@@ -2,7 +2,8 @@
  * Project data helper for `agent-w project-data`.
  *
  * Reads, validates and writes the per-project metadata block (GitHub repos,
- * Linear team, Sentry org/projects, Notion page, Drive folders, Figma folder)
+ * Linear team, Sentry org/projects, Notion page, Drive folders, OneDrive/
+ * SharePoint folders, Figma folder)
  * that lives inside the project folder's `AGENTS.md`. OpenCode v2 loads
  * `AGENTS.md` into every conversation, which makes the block available to MCP
  * calls and skills without the PM asking for it.
@@ -23,7 +24,7 @@ import fs from "fs";
 import os from "os";
 import path from "path";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const BLOCK_START =
     "<!-- agent-w:project-data:start (managed by `agent-w project-data`, do not edit by hand) -->";
@@ -40,6 +41,7 @@ const TOP_LEVEL_ORDER = [
     "sentry",
     "notion",
     "drive",
+    "onedrive",
     "figma",
 ];
 
@@ -464,7 +466,7 @@ export function normalizeNotionId(id) {
 const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
 /**
- * Validate project data against the schema (version 2).
+ * Validate project data against the schema (version 3).
  *
  * Every integration is optional. IDs must be strings: YAML reads unquoted
  * digits as numbers, which silently corrupts long Figma IDs.
@@ -669,6 +671,38 @@ export function validateProjectData(data) {
         });
     }
 
+    const onedrive = section("onedrive");
+    if (onedrive) {
+        checkKeys(onedrive, ["folders"], "onedrive");
+        const seen = new Set();
+        list(onedrive, "folders", "onedrive").forEach((f, i) => {
+            const p = `onedrive.folders[${i}]`;
+            if (!isObject(f)) {
+                err(p, "must be a mapping with a `path` key");
+                return;
+            }
+            checkKeys(f, ["path", "name", "url"], p);
+            const localPath = str(f, "path", p, {
+                re: /^(?:~[\\/]|\/|[A-Za-z]:[\\/])/,
+                hint: "use the local absolute path of the synced folder, for example /Users/me/Library/CloudStorage/OneDrive-Contoso/Projects/IB",
+            });
+            if (localPath) {
+                const key = localPath.replace(/[\\/]+$/, "").toLowerCase();
+                if (seen.has(key)) {
+                    err(p, `duplicate folder path "${localPath}"`);
+                }
+                seen.add(key);
+            }
+            // The label is required so the agent can tell the folders apart.
+            str(f, "name", p);
+            str(f, "url", p, {
+                re: /^https:\/\//,
+                hint: "must start with https://",
+                optional: true,
+            });
+        });
+    }
+
     const figma = section("figma");
     if (figma) {
         checkKeys(figma, ["folder"], "figma");
@@ -760,6 +794,11 @@ export function normalizeProjectData(data, now = new Date()) {
     if (d.drive) {
         d.drive.folders = d.drive.folders.map((f) => orderKeys(f, ["id", "name"]));
     }
+    if (d.onedrive) {
+        d.onedrive.folders = d.onedrive.folders.map((f) =>
+            orderKeys(f, ["path", "name", "url"])
+        );
+    }
     if (d.figma?.folder) {
         d.figma.folder = orderKeys(d.figma.folder, ["id", "team_id", "url"]);
     }
@@ -767,14 +806,29 @@ export function normalizeProjectData(data, now = new Date()) {
 }
 
 // ---------------------------------------------------------------------------
-// URL parsing (Notion, Figma, Drive, GitHub, Linear, Sentry)
+// URL parsing (Notion, Figma, Drive, OneDrive/SharePoint, GitHub, Linear,
+// Sentry)
 // ---------------------------------------------------------------------------
+
+/**
+ * True for hosts that belong to Microsoft OneDrive or SharePoint.
+ *
+ * @param {string} host - A lowercase hostname.
+ * @returns {boolean} Whether the host is a Microsoft file-store host.
+ */
+function isMicrosoftHost(host) {
+    return (
+        host === "onedrive.live.com" ||
+        host === "1drv.ms" ||
+        /(^|\.)sharepoint\.com$/.test(host)
+    );
+}
 
 /**
  * Turn a URL a PM pasted into the identifiers the schema needs.
  *
- * @param {string} input - A Notion, Figma, Google Drive, GitHub, Linear or
- *     Sentry URL (or a `git@github.com:owner/repo.git` remote).
+ * @param {string} input - A Notion, Figma, Google Drive, OneDrive/SharePoint,
+ *     GitHub, Linear or Sentry URL (or a `git@github.com:owner/repo.git` remote).
  * @returns {object} `{service, ...fields}` shaped like the schema section.
  * @throws {ProjectDataError} If the URL is not recognized.
  */
@@ -843,6 +897,15 @@ export function parseUrl(input) {
         return { service: "drive", folder: { id } };
     }
 
+    if (isMicrosoftHost(host)) {
+        // OneDrive abstracts the remote side; the local synced path is added by
+        // the user during setup. Keep only the link, without query/fragment.
+        return {
+            service: "onedrive",
+            folder: { url: `${url.origin}${url.pathname}` },
+        };
+    }
+
     if (host === "github.com" || host === "www.github.com") {
         if (segments.length < 2) {
             throw new ProjectDataError(
@@ -875,7 +938,7 @@ export function parseUrl(input) {
     }
 
     throw new ProjectDataError(
-        `Unrecognized URL host "${host}". Supported: Notion, Figma, Google Drive, GitHub, Linear, Sentry.`
+        `Unrecognized URL host "${host}". Supported: Notion, Figma, Google Drive, OneDrive/SharePoint, GitHub, Linear, Sentry.`
     );
 }
 
@@ -924,6 +987,11 @@ function usageLines(data) {
     }
     if (data.drive) {
         lines.push("- Drive: search inside the listed folders first.");
+    }
+    if (data.onedrive) {
+        lines.push(
+            "- OneDrive/SharePoint: the listed folders are local copies synced by the OneDrive app; when the user references a SharePoint, Microsoft or OneDrive resource, search inside the matching `path` on disk instead of the cloud."
+        );
     }
     if (data.figma) {
         lines.push(
@@ -1217,8 +1285,9 @@ Commands:
   write               Validate JSON or YAML from --file / stdin and create or
                       update the block in AGENTS.md. Content outside the
                       block is never changed.
-  parse-url <url>     Extract IDs from a Notion, Figma, Drive, GitHub, Linear
-                      or Sentry URL and print them as JSON.
+  parse-url <url>     Extract IDs from a Notion, Figma, Drive, OneDrive/
+                      SharePoint, GitHub, Linear or Sentry URL and print them
+                      as JSON.
 
 Options:
   --dir <path>        Project folder (default: current folder).

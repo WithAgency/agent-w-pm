@@ -20,7 +20,7 @@ import {
 const NOW = new Date(2026, 8, 20);
 
 const FULL = {
-    schema_version: 2,
+    schema_version: 3,
     project: "IB Global Data Reconciliation",
     github: {
         repos: [
@@ -41,6 +41,19 @@ const FULL = {
         folders: [
             { id: "1AbCdEfGhIjKlMnOp", name: "Client deliverables" },
             { id: "1QrStUvWxYzAbCdEf", name: "Meeting notes" },
+        ],
+    },
+    onedrive: {
+        folders: [
+            {
+                path: "/Users/me/Library/CloudStorage/OneDrive-Contoso/Projects/IB",
+                name: "Client deliverables",
+                url: "https://contoso.sharepoint.com/sites/IB/Shared%20Documents/Client%20deliverables",
+            },
+            {
+                path: "~/OneDrive - Contoso/IB/Meeting notes",
+                name: "Meeting notes",
+            },
         ],
     },
     figma: {
@@ -84,7 +97,7 @@ test("yaml: round-trips the full schema, keeping long IDs as strings", () => {
 test("yaml: parses comments, flow collections, quotes and same-indent lists", () => {
     const parsed = parseYaml(`
 # leading comment
-schema_version: 2
+schema_version: 3
 project: "Acme: the # project"   # trailing comment
 sentry:
   org: niji
@@ -126,7 +139,7 @@ test("validate: the full example is valid", () => {
 
 test("validate: minimal data is valid, every integration is optional", () => {
     const { errors } = validateProjectData({
-        schema_version: 2,
+        schema_version: 3,
         project: "P",
         linear: { team: "CAWL" },
     });
@@ -144,7 +157,7 @@ test("validate: reports each problem with its path", () => {
         figma: { folder: { id: 599655676 } },
     });
     const text = errors.join("\n");
-    assert.match(text, /schema_version: must be 2/);
+    assert.match(text, /schema_version: must be 3/);
     assert.match(text, /project: is required/);
     assert.match(text, /linear\.team: invalid value "cawl"/);
     assert.match(text, /github\.repos\[0\]\.repo: invalid value/);
@@ -180,6 +193,42 @@ test("validate: unknown keys are warnings, not errors", () => {
     assert.equal(warnings.length, 2);
 });
 
+test("validate: onedrive folders need a local path and a required name", () => {
+    const good = validateProjectData({
+        ...FULL,
+        onedrive: {
+            folders: [
+                {
+                    path: "/Users/me/Library/CloudStorage/OneDrive-Contoso/IB",
+                    name: "IB",
+                    url: "https://contoso.sharepoint.com/sites/IB",
+                },
+                { path: "~/OneDrive - Contoso/IB/Notes", name: "Notes" },
+            ],
+        },
+    });
+    assert.deepEqual(good.errors, []);
+    assert.deepEqual(good.warnings, []);
+
+    const bad = validateProjectData({
+        schema_version: 3,
+        project: "P",
+        onedrive: {
+            folders: [
+                { path: "relative/path", name: "x" },
+                { path: "/abs/ok" },
+                { path: "/abs/ok", name: "dup" },
+                { path: 42, name: "num" },
+            ],
+        },
+    });
+    const text = bad.errors.join("\n");
+    assert.match(text, /onedrive\.folders\[0\]\.path: invalid value/);
+    assert.match(text, /onedrive\.folders\[1\]\.name: is required/);
+    assert.match(text, /onedrive\.folders\[2\]: duplicate folder path/);
+    assert.match(text, /onedrive\.folders\[3\]\.path: must be a quoted string/);
+});
+
 // -- normalization ----------------------------------------------------------
 
 test("normalize: canonical key order, dashed Notion ID, updated date", () => {
@@ -187,7 +236,7 @@ test("normalize: canonical key order, dashed Notion ID, updated date", () => {
         figma: FULL.figma,
         project: FULL.project,
         notion: FULL.notion,
-        schema_version: 2,
+        schema_version: 3,
         linear: FULL.linear,
     };
     const n = normalizeProjectData(shuffled, NOW);
@@ -201,6 +250,18 @@ test("normalize: canonical key order, dashed Notion ID, updated date", () => {
     ]);
     assert.equal(n.updated, "2026-09-20");
     assert.equal(n.notion.page.id, "35609273-cd88-80fe-9b9b-f057fa3fb46d");
+});
+
+test("normalize: onedrive folders get a canonical key order", () => {
+    const n = normalizeProjectData(
+        {
+            schema_version: 3,
+            project: "P",
+            onedrive: { folders: [{ url: "https://1drv.ms/f/x", name: "N", path: "/p" }] },
+        },
+        NOW
+    );
+    assert.deepEqual(Object.keys(n.onedrive.folders[0]), ["path", "name", "url"]);
 });
 
 // -- URLs -------------------------------------------------------------------
@@ -249,6 +310,37 @@ test("parse-url: Drive, GitHub, Linear and error cases", () => {
     assert.throws(() => parseUrl("https://www.figma.com/design/AbC123/My-file"), /not a folder link/);
     assert.throws(() => parseUrl("https://example.com/x"), /Unrecognized/);
     assert.throws(() => parseUrl("https://www.notion.so/workspace"), /No Notion page ID/);
+});
+
+test("parse-url: OneDrive and SharePoint links", () => {
+    assert.deepEqual(
+        parseUrl(
+            "https://contoso.sharepoint.com/sites/IB/Shared%20Documents/Forms/AllItems.aspx?e=abc123"
+        ),
+        {
+            service: "onedrive",
+            folder: {
+                url: "https://contoso.sharepoint.com/sites/IB/Shared%20Documents/Forms/AllItems.aspx",
+            },
+        }
+    );
+    assert.deepEqual(
+        parseUrl("https://contoso-my.sharepoint.com/personal/me_contoso_com/Documents/Report.docx"),
+        {
+            service: "onedrive",
+            folder: {
+                url: "https://contoso-my.sharepoint.com/personal/me_contoso_com/Documents/Report.docx",
+            },
+        }
+    );
+    assert.deepEqual(parseUrl("https://1drv.ms/f/s!AbCdEfGhIj"), {
+        service: "onedrive",
+        folder: { url: "https://1drv.ms/f/s!AbCdEfGhIj" },
+    });
+    assert.deepEqual(parseUrl("https://onedrive.live.com/?id=ABC"), {
+        service: "onedrive",
+        folder: { url: "https://onedrive.live.com/" },
+    });
 });
 
 // -- AGENTS.md block --------------------------------------------------------
@@ -303,10 +395,24 @@ test("block: damaged markers are rejected", () => {
 
 test("block: only present integrations get a usage line", () => {
     const block = renderBlock(
-        normalizeProjectData({ schema_version: 2, project: "P", linear: { team: "CAWL" } }, NOW)
+        normalizeProjectData({ schema_version: 3, project: "P", linear: { team: "CAWL" } }, NOW)
     );
     assert.match(block, /- Linear: filter by the team key\./);
-    assert.doesNotMatch(block, /- GitHub|- Sentry|- Notion|- Drive|- Figma/);
+    assert.doesNotMatch(block, /- GitHub|- Sentry|- Notion|- Drive|- OneDrive|- Figma/);
+});
+
+test("block: onedrive gets a local-search usage line", () => {
+    const block = renderBlock(
+        normalizeProjectData(
+            {
+                schema_version: 3,
+                project: "P",
+                onedrive: { folders: [{ path: "/p", name: "N" }] },
+            },
+            NOW
+        )
+    );
+    assert.match(block, /- OneDrive\/SharePoint: .*search inside the matching `path` on disk/);
 });
 
 // -- CLI --------------------------------------------------------------------
@@ -316,10 +422,10 @@ test("cli: write creates AGENTS.md, read returns the data, validate passes", () 
     const w = run(["write"], { cwd: dir, stdin: JSON.stringify(FULL) });
     assert.equal(w.code, 0, w.err);
     assert.match(w.out, /Created .*AGENTS\.md/);
-    assert.match(w.out, /github, linear, sentry, notion, drive, figma/);
+    assert.match(w.out, /github, linear, sentry, notion, drive, onedrive, figma/);
 
     const text = fs.readFileSync(path.join(dir, "AGENTS.md"), "utf8");
-    assert.match(text, /```yaml\nschema_version: 2\nproject: IB Global Data Reconciliation\nupdated: 2026-09-20\n/);
+    assert.match(text, /```yaml\nschema_version: 3\nproject: IB Global Data Reconciliation\nupdated: 2026-09-20\n/);
 
     const r = run(["read"], { cwd: dir });
     const read = JSON.parse(r.out);
@@ -333,7 +439,7 @@ test("cli: write creates AGENTS.md, read returns the data, validate passes", () 
 test("cli: write accepts YAML input and keeps the rest of AGENTS.md", () => {
     const dir = tmpDir();
     fs.writeFileSync(path.join(dir, "AGENTS.md"), "# Mine\n\nKeep this.\n");
-    const yaml = "schema_version: 2\nproject: P\nlinear:\n  team: CAWL\n";
+    const yaml = "schema_version: 3\nproject: P\nlinear:\n  team: CAWL\n";
     const w = run(["write"], { cwd: dir, stdin: yaml });
     assert.equal(w.code, 0, w.err);
     assert.match(w.out, /Added the block to/);
@@ -347,7 +453,7 @@ test("cli: write accepts YAML input and keeps the rest of AGENTS.md", () => {
 
 test("cli: invalid data is rejected and nothing is written", () => {
     const dir = tmpDir();
-    const bad = { schema_version: 2, project: "P", figma: { folder: { id: 599655676 } } };
+    const bad = { schema_version: 3, project: "P", figma: { folder: { id: 599655676 } } };
     const w = run(["write"], { cwd: dir, stdin: JSON.stringify(bad) });
     assert.equal(w.code, 1);
     assert.match(w.err, /figma\.folder\.id: must be a quoted string/);
