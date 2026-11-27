@@ -792,8 +792,9 @@ Commands:
                                    Updates ${colors.yellow}~/.config/opencode/opencode.json${colors.reset}.
                                    Copies allowed PM skills to ${colors.yellow}~/.config/opencode/skills/${colors.reset}
                                    and slash commands to ${colors.yellow}~/.config/opencode/commands/${colors.reset}.
-  project-data <command>           Manage the project metadata (GitHub, Linear, Sentry,
-                                   Notion, Drive, Figma) stored in ${colors.yellow}./AGENTS.md${colors.reset}.
+  project-data <command>           Manage the project metadata (Linear, Sentry,
+                                   Notion, Drive, OneDrive/SharePoint, Figma)
+                                   stored in ${colors.yellow}./AGENTS.md${colors.reset}.
                                    Commands: read, validate, write, parse-url.
                                    Run ${colors.yellow}agent-w project-data --help${colors.reset} for details.
   update                           Update Agent W from source and refresh configuration.

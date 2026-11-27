@@ -180,12 +180,11 @@ users who need to work with development artifacts.
 
 ### Project Data
 
-Every project has its own GitHub repos, Linear team, Sentry projects, Notion
-page, Google Drive folders, OneDrive/SharePoint folders and Figma folder. Agent
-W stores them once, in a block inside the **project folder's `AGENTS.md`**, so
-every OpenCode conversation started there already knows them. MCP calls and
-skills use the stored values instead of searching for them, which saves time and
-tokens.
+Every project has its own Linear team, Sentry projects, Notion page, Google
+Drive folders, OneDrive/SharePoint folders and Figma folder. Agent W stores them
+once, in a block inside the **project folder's `AGENTS.md`**, so every OpenCode
+conversation started there already knows them. MCP calls and skills use the
+stored values instead of searching for them, which saves time and tokens.
 
 The project folder is the folder that contains `code/` and `skills/`, for
 example `~/Desktop/_With/projects/cawl/`. Start OpenCode from that folder (not
@@ -198,9 +197,9 @@ To create or update the data, run the slash command in OpenCode:
 ```
 
 (or ask "set up the project data"). The PM agent finds candidates through the
-connected MCPs (Linear teams, Sentry projects, Notion, Drive, Figma, the repos
-cloned in `code/`) or on the local disk (the folders the OneDrive app syncs),
-asks you to confirm or pick, previews the result, and only then writes it.
+connected MCPs (Linear teams, Sentry projects, Notion, Drive, Figma) or on the
+local disk (the folders the OneDrive app syncs), asks you to confirm or pick,
+previews the result, and only then writes it.
 
 The result is a block like this in `AGENTS.md` (everything outside the markers
 is left alone):
@@ -214,10 +213,6 @@ is left alone):
 schema_version: 3
 project: IB Global Data Reconciliation
 updated: 2026-09-20
-github:
-  repos:
-    - repo: niji/ib-api
-      role: backend
 linear:
   team: CAWL
 sentry:
@@ -246,7 +241,7 @@ figma:
 <!-- agent-w:project-data:end -->
 ````
 
-Every integration is optional, and the first GitHub repo is the default one.
+Every integration is optional.
 Commit `AGENTS.md` if the project folder is under version control; it holds no
 secrets. OneDrive/SharePoint entries store machine-local absolute paths, so they
 do not transfer to another machine: run setup again there.
@@ -259,7 +254,7 @@ agent-w project-data read                    # print the stored data as JSON
 agent-w project-data validate                # validate the block in AGENTS.md
 agent-w project-data write --file data.json  # validate, then create/update the block
 agent-w project-data write --dry-run < data.yaml
-agent-w project-data parse-url "<notion/figma/drive/onedrive/github/linear/sentry url>"
+agent-w project-data parse-url "<notion/figma/drive/onedrive/linear/sentry url>"
 ```
 
 `write` accepts JSON or YAML, validates it (IDs must be strings, Linear team

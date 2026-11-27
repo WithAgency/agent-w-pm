@@ -1,5 +1,5 @@
 ---
-description: Set up or update this project's data (GitHub, Linear, Sentry, Notion, Drive, Figma)
+description: Set up or update this project's data (Linear, Sentry, Notion, Drive, OneDrive/SharePoint, Figma)
 agent: pm-planner
 ---
 
