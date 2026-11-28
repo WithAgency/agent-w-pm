@@ -684,7 +684,7 @@ export function validateProjectData(data) {
             checkKeys(f, ["path", "name", "url"], p);
             const localPath = str(f, "path", p, {
                 re: /^(?:~[\\/]|\/|[A-Za-z]:[\\/])/,
-                hint: "use the local absolute path of the synced folder, for example /Users/me/Library/CloudStorage/OneDrive-Contoso/Projects/IB",
+                hint: "paste the folder as it is on this computer, for example a subfolder under the OneDrive - NIJI cloud storage",
             });
             if (localPath) {
                 const key = localPath.replace(/[\\/]+$/, "").toLowerCase();

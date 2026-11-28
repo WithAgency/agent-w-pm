@@ -25,6 +25,12 @@ command. It validates the data, keeps everything else in `AGENTS.md` untouched,
 and refuses files that are not plain text. Never edit `AGENTS.md` by hand or
 with file tools.
 
+**Talk to the user in plain language.** This skill is for project managers, not
+engineers. Never surface internal terms such as "block", "YAML",
+"schema_version", "markers", "AGENTS.md" or the command name. Describe what is
+happening with simple words: "no project data configured for this workspace",
+"setting it up", "updating the project data".
+
 ## What Gets Stored
 
 All integrations are optional. This is the full shape (JSON is used when
@@ -51,13 +57,12 @@ sending data to the command; it is stored as YAML):
     "onedrive": {
         "folders": [
             {
-                "path": "/Users/me/Library/CloudStorage/OneDrive-Contoso/Projects/IB",
+                "path": "…/OneDrive - NIJI/IB/Client deliverables",
                 "name": "Client deliverables"
             },
             {
-                "path": "~/OneDrive - Contoso/IB/Meeting notes",
-                "name": "Meeting notes",
-                "url": "https://contoso.sharepoint.com/sites/IB/Shared%20Documents/Meeting%20notes"
+                "path": "…/OneDrive - NIJI/IB/Meeting notes",
+                "name": "Meeting notes"
             }
         ]
     },
@@ -71,17 +76,21 @@ sending data to the command; it is stored as YAML):
 }
 ```
 
+All values above are illustrative placeholders — never reuse them. In particular
+the OneDrive folders are examples: always ask the user for the real folder
+instead of copying or suggesting one.
+
 Rules that the command enforces:
 
 - `linear.team` is the uppercase team **key** (for example `CAWL`), not the
   name.
 - Figma IDs are strings of digits. The `folder.id` is a Figma project.
 - Notion `id` is normalized to a dashed UUID.
-- `onedrive.folders` holds **local** folders synced by the OneDrive app.
-  `path` is the absolute path on this machine; `name` is a **required** short
-  label; `url` is the optional remote SharePoint/OneDrive link. OneDrive
-  abstracts the remote side, so store the local path, not a cloud ID. Absolute
-  paths are fine here because `AGENTS.md` is not shared or committed.
+- `onedrive.folders` holds the **local** folders the OneDrive app keeps on this
+  computer. `path` is where the folder is; `name` is a **required** short label.
+  OneDrive keeps the remote side in sync, so store the local folder, not a cloud
+  ID. The full location on the computer is fine here because `AGENTS.md` is not
+  shared or committed.
 - `schema_version` must be `3`. When updating a block written by an older
   version, set it to `3`.
 - Do not store tokens, passwords or any secret. Authentication stays in the MCP
@@ -110,29 +119,37 @@ conversation.
 agent-w project-data read
 ```
 
-- `"found": false` → **setup mode**. Start from an empty project.
+- `"found": false` → **setup mode**. Tell the user, in plain words, that no
+  project data is configured for this workspace yet, then start from an empty
+  project.
 - `"found": true` → **update mode**. Show the user a short summary of the stored
-  values and ask (with the question tool) what they want to change. If
-  `found` is true but the `file` is in a parent folder, tell the user and ask
-  whether to create a separate block in this folder or update the parent's one
+  values and ask (with the question tool) what they want to change. If `found`
+  is true but the value lives in a parent folder, tell the user in plain words
+  and ask whether to set up this folder separately or update the parent one
   (run the command from that folder).
-- If the command reports that `AGENTS.md` is not plain text, relay the message
-  and stop; do not try to work around it.
+- If the command reports that `AGENTS.md` is not plain text, tell the user in
+  plain words that the project's file is not a plain text file and cannot be
+  updated, then stop; do not try to work around it.
 
 ### 3. Choose the Integrations
 
 In setup mode, ask (multi-select) which integrations apply to this project:
 Linear, Sentry, Notion, Google Drive, OneDrive/SharePoint, Figma. In update
-mode, only the ones the user wants to change. The project name defaults to the
-Notion page title if there is one, otherwise ask.
+mode, only the ones the user wants to change.
+
+Settle the project name (the workspace title) here, once, before resolving any
+integration: in update mode keep the stored name; in setup mode default to the
+Notion page title if a Notion page is available, otherwise to the name of the
+project folder. Only ask the user if they want a different name, and never ask
+it again while collecting the values of a specific integration (for example the
+OneDrive folders).
 
 ### 4. Resolve Each Integration
 
-For every selected integration, **discover candidates with the connected MCP
-(or, for OneDrive/SharePoint, on the local disk), let the user pick, then
-verify**. Ask one integration at a time and keep choices short. If an MCP is not
-connected, ask the user to type or paste the value and say clearly at the end
-that it was **not verified**.
+For every selected integration, **discover candidates with the connected MCP,
+let the user pick, then verify**. Ask one integration at a time and keep choices
+short. If an MCP is not connected, ask the user to type or paste the value and
+say clearly at the end that it was **not verified**.
 
 For URLs the user pastes, extract the identifiers with the command instead of
 doing it by hand:
@@ -174,27 +191,24 @@ Linear and Sentry URLs and prints JSON in the same shape as the stored data.
 
 **OneDrive / SharePoint**
 
-This is a **local** pointer. The OneDrive app syncs the remote SharePoint/
-OneDrive folders to local paths and abstracts the remote side, so store the
-local `path` and let the agent search it on disk.
+The OneDrive app keeps a local copy of the SharePoint/OneDrive folders. Add each
+folder the agent should search, using the question tool so it feels native (do
+not ask in free-form prose).
 
-1. Look for the sync roots on this machine and offer them as candidates:
-
-   ```bash
-   ls -d ~/Library/CloudStorage/* ~/OneDrive* 2>/dev/null
-   ```
-
-   Keep the OneDrive / SharePoint roots (folders whose name starts with
-   `OneDrive - `, `SharePoint - ` or similar); ignore the other cloud providers
-   (Google Drive, Dropbox…).
-2. Let the user pick the root and the project subfolder, then build the
-   absolute `path` and confirm it exists with `ls "<path>"`. If the user pastes
-   a path instead, accept it and verify with `ls`.
-3. **Always ask for a short `name` label for every folder** ("Client
-   deliverables", "Meeting notes"). It is required, and it is how the agent
-   tells the folders apart. Several folders are allowed.
-4. Optionally, ask for the remote SharePoint/OneDrive link and run `parse-url`
-   on it to normalize it; keep it as `url`.
+1. Ask for the folder and its label in **one `question` call with two prompts**:
+   - The folder: "Which folder should I add?" — with **no** suggested options,
+     so the user types where it is (it can be a subfolder under the
+     OneDrive - NIJI cloud storage). Never show a full example location and
+     never invent a folder.
+   - The label: "What should I call it?" — a short name; you may offer examples
+     such as "Client deliverables" or "Meeting notes".
+2. Check the folder is there with a quick `ls`. If it is not, show the error and
+   ask for the folder again in a new `question` call, **keeping the label**; then
+   check again.
+3. Ask "Add another folder or finish?" in a `question` with the options
+   "I want to add more" and "I am done":
+   - "I want to add more" → repeat from step 1.
+   - "I am done" → the folders are complete.
 
 **Figma**
 
@@ -231,9 +245,10 @@ EOF
 agent-w project-data read
 ```
 
-Tell the user the file that was written and which integrations are stored.
-The new values apply to the next message of the conversation; if a later
-question does not use them, ask the user to start a new conversation.
+Tell the user, in plain words, that the project data is saved and list what was
+set up (one line per integration). Do not mention the file, the block, YAML or
+any codes. The new values apply to the next message of the conversation; if a
+later question does not use them, ask the user to start a new conversation.
 
 ## Constraints
 

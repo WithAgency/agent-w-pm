@@ -197,9 +197,10 @@ To create or update the data, run the slash command in OpenCode:
 ```
 
 (or ask "set up the project data"). The PM agent finds candidates through the
-connected MCPs (Linear teams, Sentry projects, Notion, Drive, Figma) or on the
-local disk (the folders the OneDrive app syncs), asks you to confirm or pick,
-previews the result, and only then writes it.
+connected MCPs (Linear teams, Sentry projects, Notion, Drive, Figma), asks you
+to confirm or pick, previews the result, and only then writes it. OneDrive/
+SharePoint folders are added by copying the folder from the OneDrive - NIJI
+cloud storage.
 
 The result is a block like this in `AGENTS.md` (everything outside the markers
 is left alone):
@@ -229,9 +230,8 @@ drive:
       name: Client deliverables
 onedrive:
   folders:
-    - path: /Users/me/Library/CloudStorage/OneDrive-Contoso/Projects/IB
+    - path: …/OneDrive - NIJI/IB/Client deliverables
       name: Client deliverables
-      url: https://contoso.sharepoint.com/sites/IB/Shared%20Documents/Client%20deliverables
 figma:
   folder:
     id: "599655676"
@@ -243,7 +243,7 @@ figma:
 
 Every integration is optional.
 Commit `AGENTS.md` if the project folder is under version control; it holds no
-secrets. OneDrive/SharePoint entries store machine-local absolute paths, so they
+secrets. OneDrive/SharePoint entries point to folders on this computer, so they
 do not transfer to another machine: run setup again there.
 
 The block is managed by the `agent-w project-data` command, which the skill
