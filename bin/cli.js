@@ -7,9 +7,12 @@
  * - `install`: Copies the model-w-bootstrap skill to ~/.agents/skills/
  * - `setup-mcp`: Configures all MCP servers in the OpenCode config and
  *   triggers OAuth authentication for servers that require it.
- * - `setup-pm`: Configures the read-only PM agent, skills and slash commands.
+ * - `setup-pm`: Configures the read-only PM agent, skills and slash commands,
+ *   and prepares the Bitwarden CLI used by the secrets skill.
  * - `project-data`: Reads, validates and writes the project metadata block
  *   in a project folder's AGENTS.md.
+ * - `secrets`: Injects `.env`-style variables stored in a Bitwarden secure
+ *   note into a child process or a local file, without printing their values.
  *
  * @module bin/cli
  */
@@ -22,6 +25,7 @@ import readline from "readline";
 import { spawn, execSync } from "child_process";
 import { fileURLToPath } from "url";
 import { runProjectData } from "../src/project-data.js";
+import { runSecrets } from "../src/secrets.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -627,6 +631,134 @@ function runOpenCodeAuth(name) {
 }
 
 /**
+ * Return true when a command is available on PATH.
+ * @param {string} name - Executable name.
+ * @returns {boolean}
+ */
+function commandExists(name) {
+    try {
+        execSync(`which ${name}`, { stdio: "ignore" });
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+/**
+ * Ensure the Bitwarden CLI is installed and logged in, for `agent-w secrets`.
+ *
+ * Interactive by design: it may run `npm install -g @bitwarden/cli` and
+ * `bw login` in the user's terminal. Each step is skipped when the CLI is
+ * already present/logged in, and the whole function no-ops in a non-interactive
+ * environment (it prints the manual commands instead).
+ * @returns {Promise<void>}
+ */
+async function setupBitwardenCli() {
+    console.log(
+        `\n${colors.blue}Bitwarden CLI (for the agent-w secrets skill)...${colors.reset}`
+    );
+
+    if (!commandExists("bw")) {
+        if (!process.stdin.isTTY) {
+            console.log(
+                `${colors.yellow}⚠ bw not found. Install it: npm install -g @bitwarden/cli${colors.reset}`
+            );
+            return;
+        }
+        const answer = await prompt(
+            "Bitwarden CLI (bw) not found. Install it now with npm? (Y/n)",
+            "y"
+        );
+        if (!answer.toLowerCase().startsWith("y")) {
+            console.log(
+                `  Skipped. Install later: ${colors.yellow}npm install -g @bitwarden/cli${colors.reset}`
+            );
+            return;
+        }
+        try {
+            execSync("npm install -g @bitwarden/cli", { stdio: "inherit" });
+            console.log(
+                `${colors.green}✔ Installed @bitwarden/cli${colors.reset}`
+            );
+        } catch {
+            console.error(
+                `${colors.red}✗ Install failed. Run manually: npm install -g @bitwarden/cli${colors.reset}`
+            );
+            return;
+        }
+        if (!commandExists("bw")) {
+            console.error(
+                `${colors.red}✗ bw is still not on PATH. Open a new terminal and run 'agent-w setup-pm' again.${colors.reset}`
+            );
+            return;
+        }
+    }
+
+    // Determine the current login state (also confirms the server is reachable).
+    let status = null;
+    try {
+        status = JSON.parse(execSync("bw status", { encoding: "utf8" }));
+    } catch {
+        // Unknown state: fall through to the login prompt.
+    }
+
+    if (status && status.status && status.status !== "unauthenticated") {
+        console.log(
+            `  ${colors.green}✔ Already logged in${status.userEmail ? ` as ${status.userEmail}` : ""}.${colors.reset}`
+        );
+        return;
+    }
+
+    if (!process.stdin.isTTY) {
+        console.log(
+            `${colors.yellow}⚠ Not logged in. Run \`bw login\` in a terminal.${colors.reset}`
+        );
+        return;
+    }
+
+    const server = await prompt(
+        "Bitwarden server URL (US: https://vault.bitwarden.com, EU: https://vault.bitwarden.eu)",
+        "https://vault.bitwarden.com"
+    );
+    if (server && server !== "https://vault.bitwarden.com") {
+        try {
+            execSync(`bw config server ${server}`, { stdio: "inherit" });
+        } catch {
+            console.error(
+                `${colors.yellow}⚠ Could not set the Bitwarden server; continuing with the default.${colors.reset}`
+            );
+        }
+    }
+
+    console.log(`  ${colors.cyan}Running: bw login${colors.reset}`);
+    await new Promise((resolve, reject) => {
+        const login = spawn("bw", ["login"], { stdio: "inherit", shell: true });
+        login.on("close", (code) => {
+            if (code === 0) {
+                resolve();
+            } else {
+                reject(new Error(`bw login exited with code ${code}`));
+            }
+        });
+        login.on("error", reject);
+    }).then(
+        () => {
+            console.log(
+                `${colors.green}✔ Logged in to Bitwarden.${colors.reset}`
+            );
+            console.log(
+                `  Unlock per session with: ${colors.yellow}bw unlock --raw > ~/.config/agent-w/bw-session${colors.reset}`
+            );
+        },
+        (e) => {
+            console.log(
+                `${colors.yellow}⚠ ${e.message}. Run \`bw login\` in a terminal later.${colors.reset}`
+            );
+        }
+    );
+}
+
+/**
  * Registry of all MCP servers to install during setup-mcp.
  * Add new MCPServer subclass instances here to include them in the setup flow.
  * @type {MCPServer[]}
@@ -792,11 +924,16 @@ Commands:
                                    Updates ${colors.yellow}~/.config/opencode/opencode.json${colors.reset}.
                                    Copies allowed PM skills to ${colors.yellow}~/.config/opencode/skills/${colors.reset}
                                    and slash commands to ${colors.yellow}~/.config/opencode/commands/${colors.reset}.
+                                   Installs and logs in the Bitwarden CLI (skip with --no-bitwarden).
   project-data <command>           Manage the project metadata (Linear, Sentry,
                                    Notion, Drive, OneDrive/SharePoint, Figma)
                                    stored in ${colors.yellow}./AGENTS.md${colors.reset}.
                                    Commands: read, validate, write, parse-url.
                                    Run ${colors.yellow}agent-w project-data --help${colors.reset} for details.
+  secrets <command>                Inject .env-style variables stored in a
+                                   Bitwarden secure note, without printing them.
+                                   Commands: check, load, run.
+                                   Run ${colors.yellow}agent-w secrets --help${colors.reset} for details.
   update                           Update Agent W from source and refresh configuration.
                                    Runs git pull in the source directory and setup-pm.
 
@@ -814,10 +951,11 @@ Example:
 const args = process.argv.slice(2);
 const command = args[0];
 
-// `project-data` prints its own, more detailed help.
+// `project-data` and `secrets` print their own, more detailed help.
 if (
     args.length === 0 ||
     (command !== "project-data" &&
+        command !== "secrets" &&
         (args.includes("-h") || args.includes("--help")))
 ) {
     showHelp();
@@ -1044,6 +1182,13 @@ if (command === "install") {
 
         // Copy slash commands to ~/.config/opencode/commands/
         copyCommands(configDir);
+
+        // Bitwarden CLI + login, used by the agent-w-pm-load-secrets skill.
+        if (!args.includes("--no-bitwarden")) {
+            setupBitwardenCli().catch((e) =>
+                console.error(`${colors.yellow}⚠ ${e.message}${colors.reset}`)
+            );
+        }
     } catch (error) {
         console.error(
             `${colors.red}Error setting up PM configuration:${colors.reset}`,
@@ -1053,6 +1198,8 @@ if (command === "install") {
     }
 } else if (command === "project-data") {
     process.exitCode = runProjectData(args.slice(1));
+} else if (command === "secrets") {
+    process.exitCode = runSecrets(args.slice(1));
 } else if (command === "update") {
     const origPath = path.resolve(__dirname, "..");
     console.log(`${colors.blue}Updating Agent W...${colors.reset}`);

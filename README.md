@@ -120,7 +120,8 @@ This single command will:
 
     > **Google (Drive/Gmail):** Requires a Google Cloud OAuth client created as
     > a "Desktop app" type. The project must be enrolled in the Workspace
-    > Developer Preview Program (https://developers.google.com/workspace/preview).
+    > Developer Preview Program
+    > (https://developers.google.com/workspace/preview).
 
 2. **Authenticate** each server that requires OAuth by running
    `opencode mcp auth <name>`, which opens a browser window for you to
@@ -147,21 +148,30 @@ This command will:
 
 1. **Configure the PM agent** in your OpenCode config
    (`~/.config/opencode/opencode.json`):
-   - Sets `pm-planner` as the default agent
-   - Configures read-only project permissions (no write/edit/patch/task access)
-   - Allows access to Linear, Sentry, Figma, and Chrome DevTools MCP tools;
-     browser uploads, extensions, performance, memory, and network tools are
-     denied
+    - Sets `pm-planner` as the default agent
+    - Configures read-only project permissions (no write/edit/patch/task access)
+    - Allows access to Linear, Sentry, Figma, and Chrome DevTools MCP tools;
+      browser uploads, extensions, performance, memory, and network tools are
+      denied
 
 2. **Copy PM-specific skills** to `~/.config/opencode/skills/`:
-   - `agent-w-pm-linear-review` - Review Linear ticket specifications
-   - `agent-w-pm-code-checkout` - Clone/sync repositories for analysis
-   - `agent-w-pm-bug-assessment` - Assess bugs from Sentry for triage
-   - `agent-w-pm-load-skills` - Discover and load project-specific skills on-demand from `./skills/`
-   - `agent-w-pm-setup-project-data` - Set up or update the project data (see
-     [Project Data](#project-data))
-   - `agent-w-pm-slack-channel-backup` - Back up Slack channels to Markdown transcripts and assets folders
-   - `model-w-docs-generate` - Generate project documentation
+    - `agent-w-pm-linear-review` - Review Linear ticket specifications
+    - `agent-w-pm-code-checkout` - Clone/sync repositories for analysis
+    - `agent-w-pm-bug-assessment` - Assess bugs from Sentry for triage
+    - `agent-w-pm-load-skills` - Discover and load project-specific skills
+      on-demand from `./skills/`
+    - `agent-w-pm-setup-project-data` - Set up or update the project data (see
+      [Project Data](#project-data))
+    - `agent-w-pm-slack-channel-backup` - Back up Slack channels to Markdown
+      transcripts and assets folders
+    - `agent-w-pm-load-secrets` - Inject the project's Bitwarden-stored
+      environment variables without exposing their values (see
+      [Secrets](#secrets))
+    - `model-w-docs-generate` - Generate project documentation
+
+3. **Prepare the Bitwarden CLI** used by the secrets skill: it installs
+   `@bitwarden/cli` if `bw` is missing and runs `bw login` (interactive). Skip
+   this step with `agent-w setup-pm --no-bitwarden`.
 
 The PM agent is designed to be **safe and read-only** — it cannot create
 commits, modify files, or run bash commands, making it ideal for non-technical
@@ -207,7 +217,9 @@ is left alone):
 
 ````markdown
 <!-- agent-w:project-data:start (managed by `agent-w project-data`, do not edit by hand) -->
+
 ## Project context
+
 …usage notes for the agent…
 
 ```yaml
@@ -215,36 +227,37 @@ schema_version: 3
 project: IB Global Data Reconciliation
 updated: 2026-09-20
 linear:
-  team: CAWL
+    team: CAWL
 sentry:
-  org: niji
-  projects: [ib-api, ib-web]
+    org: niji
+    projects: [ib-api, ib-web]
 notion:
-  page:
-    id: 35609273-cd88-80fe-9b9b-f057fa3fb46d
-    title: IB Global Data Reconciliation
-    url: https://app.notion.com/p/withnotion/IB-Global-Data-Reconciliation-35609273cd8880fe9b9bf057fa3fb46d
+    page:
+        id: 35609273-cd88-80fe-9b9b-f057fa3fb46d
+        title: IB Global Data Reconciliation
+        url: https://app.notion.com/p/withnotion/IB-Global-Data-Reconciliation-35609273cd8880fe9b9bf057fa3fb46d
 drive:
-  folders:
-    - id: 1AbCdEfGhIjKlMnOp
-      name: Client deliverables
+    folders:
+        - id: 1AbCdEfGhIjKlMnOp
+          name: Client deliverables
 onedrive:
-  folders:
-    - path: …/OneDrive - NIJI/IB/Client deliverables
-      name: Client deliverables
+    folders:
+        - path: …/OneDrive - NIJI/IB/Client deliverables
+          name: Client deliverables
 figma:
-  folder:
-    id: "599655676"
-    team_id: "912673193368393001"
-    url: https://www.figma.com/files/team/912673193368393001/folder/599655676
+    folder:
+        id: "599655676"
+        team_id: "912673193368393001"
+        url: https://www.figma.com/files/team/912673193368393001/folder/599655676
 ```
+
 <!-- agent-w:project-data:end -->
 ````
 
-Every integration is optional.
-Commit `AGENTS.md` if the project folder is under version control; it holds no
-secrets. OneDrive/SharePoint entries point to folders on this computer, so they
-do not transfer to another machine: run setup again there.
+Every integration is optional. Commit `AGENTS.md` if the project folder is under
+version control; it holds no secrets. OneDrive/SharePoint entries point to
+folders on this computer, so they do not transfer to another machine: run setup
+again there.
 
 The block is managed by the `agent-w project-data` command, which the skill
 calls for you. You can also use it directly from the project folder:
@@ -262,9 +275,56 @@ keys uppercase, and so on), normalizes it, and only replaces the marked block.
 It refuses to touch an `AGENTS.md` that is not plain UTF-8 text (for example a
 file saved as RTF or UTF-16 by a rich text editor).
 
-> **Note:** OpenCode v2 loads `AGENTS.md` files, but the `instructions` entry
-> of `opencode.json` is currently accepted and not loaded, which is why the data
+> **Note:** OpenCode v2 loads `AGENTS.md` files, but the `instructions` entry of
+> `opencode.json` is currently accepted and not loaded, which is why the data
 > lives in `AGENTS.md` itself.
+
+### Secrets
+
+Some projects need environment variables (API keys, staging logins, service
+URLs) that must not sit in the repository or in the conversation. Agent W reads
+them from a **Bitwarden secure note** and injects them into a command or a file
+**without ever printing their values**.
+
+Convention:
+
+- One secure note per project, named `agent-w:<project>` (for example
+  `agent-w:CAWL`), whose body is `.env` syntax (one `KEY=VALUE` per line).
+- The note lives in a Bitwarden **organization collection** shared with the PMs
+  allowed to read it. Access is enforced by Bitwarden itself, so a PM who cannot
+  see the collection simply gets "not found".
+
+The command:
+
+```bash
+agent-w secrets check "agent-w:CAWL"                      # verify access; lists variable NAMES only
+agent-w secrets load  "agent-w:CAWL"                      # write them to .env.local (gitignored)
+agent-w secrets run   "agent-w:CAWL" -- pnpm test         # run a command with the vars injected
+```
+
+`check` and `load` print counts and variable names, never values; `run` injects
+the variables into the environment of a single command and returns only that
+command's output. Nothing the command prints ever contains a secret, so the
+values never reach the model. The session token is passed to `bw` through the
+environment and stripped from any child process.
+
+Authentication is **per session**. Once per machine, install the Bitwarden CLI
+and log in (`npm install -g @bitwarden/cli`, `bw login`). Once per session,
+unlock the vault:
+
+```bash
+bw unlock --raw > ~/.config/agent-w/bw-session
+```
+
+(or export `BW_SESSION` before starting OpenCode). The PM agent is allowed to
+run `agent-w secrets`, but the raw `bw`/`bws` commands are denied, so the agent
+can use a secret but never read one. The `agent-w-pm-load-secrets` skill drives
+this for the PM agent.
+
+If a note was just created or renamed and the command reports it as **not
+found**, the local CLI vault is probably stale — run `bw sync` and retry. A "not
+found" can also mean the signed-in account cannot access the note's organization
+collection.
 
 ## For Contributors
 
@@ -279,7 +339,9 @@ globally:
 npm link
 agent-w install
 ```
+
 In order to use your local agent into another project:
+
 ```bash
 cd /path/to/other-project
 npm link @model-w/agent-w
